@@ -303,6 +303,7 @@ public class CachePolicyV3Test {
         when(executionContext.request()).thenReturn(request);
         when(request.path()).thenReturn("/test");
         when(request.parameters()).thenReturn(queryParams);
+        when(request.headers()).thenReturn(mock());
 
         queryParams.add("foo", "a");
         queryParams.add("foo", "b");
@@ -326,5 +327,58 @@ public class CachePolicyV3Test {
         String hash3 = cachePolicyV3.hash(executionContext);
 
         assertNotEquals(hash2, hash3);
+    }
+
+    @Test
+    public void should_read_every_cache_control_line_for_the_time_to_live() {
+        final HttpHeaders headers = HttpHeaders.create()
+            .add(HttpHeaderNames.CACHE_CONTROL, "public")
+            .add(HttpHeaderNames.CACHE_CONTROL, "max-age=300");
+        when(proxyResponse.headers()).thenReturn(headers);
+
+        Assert.assertEquals(300, CachePolicyV3.timeToLiveFromResponse(proxyResponse));
+    }
+
+    @Test
+    public void should_add_a_credential_digest_to_the_key() {
+        final CachePolicyV3 cachePolicyV3 = new CachePolicyV3(cachePolicyConfiguration);
+        final HttpHeaders requestHeaders = givenARequestToHash();
+
+        String anonymousKey = cachePolicyV3.hash(executionContext);
+        requestHeaders.set(HttpHeaderNames.AUTHORIZATION, "Bearer alice");
+        String aliceKey = cachePolicyV3.hash(executionContext);
+        requestHeaders.set(HttpHeaderNames.AUTHORIZATION, "Bearer bob");
+        String bobKey = cachePolicyV3.hash(executionContext);
+
+        assertNotEquals(anonymousKey, aliceKey);
+        assertNotEquals(aliceKey, bobKey);
+        assertTrue(aliceKey.startsWith(anonymousKey));
+    }
+
+    @Test
+    public void should_not_add_a_credential_digest_to_the_key_when_entries_are_shared_across_credentials() {
+        final CachePolicyV3 cachePolicyV3 = new CachePolicyV3(cachePolicyConfiguration);
+        final HttpHeaders requestHeaders = givenARequestToHash();
+        when(cachePolicyConfiguration.isShareEntriesAcrossCredentials()).thenReturn(true);
+
+        String anonymousKey = cachePolicyV3.hash(executionContext);
+        requestHeaders.set(HttpHeaderNames.AUTHORIZATION, "Bearer alice");
+
+        assertEquals(anonymousKey, cachePolicyV3.hash(executionContext));
+    }
+
+    private HttpHeaders givenARequestToHash() {
+        ResourceManager resourceManager = mock(ResourceManager.class);
+        CacheResource<?> cacheResource = mock(CacheResource.class);
+        when(executionContext.getComponent(ResourceManager.class)).thenReturn(resourceManager);
+        when(resourceManager.getResource(any(), eq(CacheResource.class))).thenReturn(cacheResource);
+        when(cacheResource.keySeparator()).thenReturn("_");
+        when(cachePolicyConfiguration.getScope()).thenReturn(CacheScope.API);
+        when(executionContext.request()).thenReturn(request);
+        when(request.path()).thenReturn("/test");
+        when(request.parameters()).thenReturn(new LinkedMultiValueMap<>());
+        HttpHeaders requestHeaders = HttpHeaders.create();
+        when(request.headers()).thenReturn(requestHeaders);
+        return requestHeaders;
     }
 }

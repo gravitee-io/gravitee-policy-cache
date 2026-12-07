@@ -18,6 +18,7 @@ package io.gravitee.policy.cache.invoker;
 import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -38,6 +39,7 @@ import io.gravitee.policy.cache.configuration.CacheScope;
 import io.gravitee.resource.api.ResourceManager;
 import io.gravitee.resource.cache.api.Cache;
 import io.gravitee.resource.cache.api.CacheResource;
+import java.util.List;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
@@ -197,6 +199,7 @@ public class CacheInvokerTest {
         when(httpExecutionContext.request()).thenReturn(request);
         when(request.path()).thenReturn("/test");
         when(request.parameters()).thenReturn(queryParams);
+        when(request.headers()).thenReturn(mock());
 
         queryParams.add("foo", "a");
         queryParams.add("foo", "b");
@@ -220,5 +223,64 @@ public class CacheInvokerTest {
         String hash3 = cacheInvoker.hash(httpExecutionContext);
 
         assertNotEquals(hash2, hash3);
+    }
+
+    @Test
+    public void should_use_the_configured_ttl_when_the_response_ttl_is_zero() {
+        final var httpHeaders = new HttpHeaders();
+        httpHeaders.add(HttpHeaderNames.CACHE_CONTROL, "no-cache, no-store, max-age=0");
+
+        when(cachePolicyConfiguration.isUseResponseCacheHeaders()).thenReturn(true);
+        when(cachePolicyConfiguration.getTimeToLiveSeconds()).thenReturn(10L);
+
+        Assert.assertEquals(10, cacheInvoker.resolveTimeToLive(httpHeaders));
+    }
+
+    @Test
+    public void should_read_every_cache_control_line_for_the_time_to_live() {
+        final var httpHeaders = new HttpHeaders();
+        httpHeaders.add(HttpHeaderNames.CACHE_CONTROL, "public");
+        httpHeaders.add(HttpHeaderNames.CACHE_CONTROL, "max-age=300");
+
+        Assert.assertEquals(300, cacheInvoker.timeToLiveFromResponse(httpHeaders));
+    }
+
+    @Test
+    public void should_add_a_credential_digest_to_the_key() {
+        givenARequestToHash();
+
+        String anonymousKey = cacheInvoker.hash(httpExecutionContext);
+        when(request.headers().getAll(HttpHeaderNames.AUTHORIZATION)).thenReturn(List.of("Bearer alice"));
+        String aliceKey = cacheInvoker.hash(httpExecutionContext);
+        when(request.headers().getAll(HttpHeaderNames.AUTHORIZATION)).thenReturn(List.of("Bearer bob"));
+        String bobKey = cacheInvoker.hash(httpExecutionContext);
+
+        assertNotEquals(anonymousKey, aliceKey);
+        assertNotEquals(aliceKey, bobKey);
+        assertTrue(aliceKey.startsWith(anonymousKey));
+    }
+
+    @Test
+    public void should_not_add_a_credential_digest_to_the_key_when_entries_are_shared_across_credentials() {
+        givenARequestToHash();
+        when(cachePolicyConfiguration.isShareEntriesAcrossCredentials()).thenReturn(true);
+
+        String anonymousKey = cacheInvoker.hash(httpExecutionContext);
+        lenient().when(request.headers().getAll(HttpHeaderNames.AUTHORIZATION)).thenReturn(List.of("Bearer alice"));
+
+        assertEquals(anonymousKey, cacheInvoker.hash(httpExecutionContext));
+    }
+
+    private void givenARequestToHash() {
+        ResourceManager resourceManager = mock(ResourceManager.class);
+        CacheResource<?> cacheResource = mock(CacheResource.class);
+        when(httpExecutionContext.getComponent(ResourceManager.class)).thenReturn(resourceManager);
+        when(resourceManager.getResource(any(), eq(CacheResource.class))).thenReturn(cacheResource);
+        when(cacheResource.keySeparator()).thenReturn("_");
+        when(cachePolicyConfiguration.getScope()).thenReturn(CacheScope.API);
+        when(httpExecutionContext.request()).thenReturn(request);
+        when(request.path()).thenReturn("/test");
+        when(request.parameters()).thenReturn(new LinkedMultiValueMap<>());
+        when(request.headers()).thenReturn(mock());
     }
 }

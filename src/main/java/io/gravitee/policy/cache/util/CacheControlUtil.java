@@ -18,6 +18,7 @@ package io.gravitee.policy.cache.util;
 import io.gravitee.policy.cache.CacheControl;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -28,6 +29,16 @@ import java.util.regex.Pattern;
 public final class CacheControlUtil {
 
     private CacheControlUtil() {}
+
+    /**
+     * Parse every line of the Cache-Control header as one list of directives
+     */
+    public static CacheControl parseCacheControl(List<String> cacheControlLines) {
+        if (cacheControlLines == null || cacheControlLines.isEmpty()) {
+            return null;
+        }
+        return parseCacheControl(String.join(",", cacheControlLines));
+    }
 
     /**
      * Parse the Cache-Control header

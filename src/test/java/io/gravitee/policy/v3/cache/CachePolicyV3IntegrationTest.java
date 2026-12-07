@@ -30,6 +30,7 @@ import io.gravitee.policy.cache.CachePolicyV4EmulationEngineIntegrationTest;
         "/io/gravitee/policy/cache/integration/cacheV3.json",
         "/io/gravitee/policy/cache/integration/cacheV3NoResponseCondition.json",
         "/io/gravitee/policy/cache/integration/cacheV3RefreshDisabled.json",
+        "/io/gravitee/policy/cache/integration/cacheV3Overrides.json",
     }
 )
 class CachePolicyV3IntegrationTest extends CachePolicyV4EmulationEngineIntegrationTest {}

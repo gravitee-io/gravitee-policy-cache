@@ -16,6 +16,7 @@
 package io.gravitee.policy.cache.util;
 
 import io.gravitee.policy.cache.CacheControl;
+import java.util.List;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -39,5 +40,18 @@ public class CacheControlUtilTest {
         Assert.assertEquals(900, cacheControl.getSMaxAge());
         Assert.assertTrue(cacheControl.isNoTransform());
         Assert.assertTrue(cacheControl.isPublic());
+    }
+
+    @Test
+    public void shouldMergeEveryCacheControlLine() {
+        CacheControl cacheControl = CacheControlUtil.parseCacheControl(List.of("public", "max-age=300, no-store"));
+        Assert.assertTrue(cacheControl.isPublic());
+        Assert.assertTrue(cacheControl.isNoStore());
+        Assert.assertEquals(300, cacheControl.getMaxAge());
+    }
+
+    @Test
+    public void shouldHaveNoCacheControlWithoutAnyLine() {
+        Assert.assertNull(CacheControlUtil.parseCacheControl(List.of()));
     }
 }

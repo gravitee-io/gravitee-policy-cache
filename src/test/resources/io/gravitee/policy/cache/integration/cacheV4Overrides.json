@@ -1,0 +1,79 @@
+{
+    "id": "apiv4-cache-policy-overrides",
+    "name": "apiv4-cache-policy-overrides",
+    "description": "apiv4-cache-policy-overrides",
+    "definitionVersion": "4.0.0",
+    "type": "proxy",
+    "listeners": [
+        {
+            "type": "http",
+            "paths": [
+                {
+                    "path": "/test-overrides"
+                }
+            ],
+            "entrypoints": [
+                {
+                    "type": "http-proxy"
+                }
+            ]
+        }
+    ],
+    "endpointGroups": [
+        {
+            "name": "default",
+            "type": "http-proxy",
+            "endpoints": [
+                {
+                    "name": "default-endpoint",
+                    "type": "http-proxy",
+                    "configuration": {
+                        "target": "http://localhost:8080/endpoint"
+                    }
+                }
+            ]
+        }
+    ],
+    "flows": [
+        {
+            "name": "cache-flow-overrides",
+            "enabled": true,
+            "selectors": [
+                {
+                    "type": "http",
+                    "path": "/",
+                    "pathOperator": "STARTS_WITH"
+                }
+            ],
+            "request": [
+                {
+                    "name": "Cache",
+                    "description": "test cache policy with V4 API - publisher overrides",
+                    "enabled": true,
+                    "policy": "cache",
+                    "configuration": {
+                        "scope": "API",
+                        "cacheName": "dummy-cache",
+                        "key": "integration-test-cache-overrides",
+                        "methods": ["GET"],
+                        "responseCondition": "{#upstreamResponse.status == 200}",
+                        "useResponseCacheHeaders": true,
+                        "overrideBackendCacheDirectives": true,
+                        "shareEntriesAcrossCredentials": true
+                    }
+                }
+            ],
+            "response": [],
+            "subscribe": [],
+            "publish": []
+        }
+    ],
+    "resources": [
+        {
+            "name": "dummy-cache",
+            "enabled": true,
+            "type": "dummy-cache",
+            "configuration": {}
+        }
+    ]
+}

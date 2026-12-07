@@ -22,6 +22,7 @@ import io.gravitee.gateway.api.proxy.ProxyConnection;
 import io.gravitee.gateway.api.proxy.ProxyResponse;
 import io.gravitee.gateway.api.stream.ReadStream;
 import io.gravitee.policy.cache.CachedResponse;
+import io.gravitee.policy.cache.util.SharedCacheRules;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -64,9 +65,11 @@ public class CacheProxyConnection implements ProxyConnection {
 
         CacheProxyResponse(final CachedResponse cachedResponse) {
             this.cachedResponse = cachedResponse;
-            this.cachedResponse.headers().forEach((s, strings) ->
-                httpHeaders.set(s, strings.stream().map((Function<String, CharSequence>) s1 -> s1).collect(Collectors.toList()))
-            );
+            this.cachedResponse.headers().forEach((s, strings) -> {
+                if (SharedCacheRules.isReplayable(s)) {
+                    httpHeaders.set(s, strings.stream().map((Function<String, CharSequence>) s1 -> s1).collect(Collectors.toList()));
+                }
+            });
         }
 
         @Override
