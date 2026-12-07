@@ -40,6 +40,7 @@ import io.gravitee.policy.cache.frame.CacheFrame;
 import io.gravitee.policy.cache.resource.CacheElement;
 import io.gravitee.policy.cache.util.CacheControlUtil;
 import io.gravitee.policy.cache.util.ExpiresUtil;
+import io.gravitee.policy.cache.util.SharedCacheRules;
 import io.gravitee.policy.v3.cache.proxy.CacheProxyConnection;
 import io.gravitee.policy.v3.cache.proxy.EvaluableProxyResponse;
 import io.gravitee.resource.api.ResourceManager;
@@ -225,18 +226,20 @@ public class CachePolicyV3 {
         public void handle(ProxyResponse proxyResponse) {
             if (
                 cachePolicyConfiguration.getResponseCondition() != null &&
-                evaluate(executionContext, proxyResponse, cachePolicyConfiguration.getResponseCondition())
+                evaluate(executionContext, proxyResponse, cachePolicyConfiguration.getResponseCondition()) &&
+                allowsStorage(proxyResponse)
             ) {
                 responseHandler.handle(new CacheProxyResponse(proxyResponse, cacheId));
             } else if (
                 cachePolicyConfiguration.getResponseCondition() == null &&
                 proxyResponse.status() >= HttpStatusCode.OK_200 &&
-                proxyResponse.status() < HttpStatusCode.MULTIPLE_CHOICES_300
+                proxyResponse.status() < HttpStatusCode.MULTIPLE_CHOICES_300 &&
+                allowsStorage(proxyResponse)
             ) {
                 responseHandler.handle(new CacheProxyResponse(proxyResponse, cacheId));
             } else {
                 log.debug(
-                    "Response for key {} not put in cache because of the status code {} or the condition",
+                    "Response for key {} not put in cache because of the status code {}, the condition or its cache directives",
                     cacheId,
                     proxyResponse.status()
                 );
@@ -271,13 +274,20 @@ public class CachePolicyV3 {
                     endHandler.handle(result);
 
                     io.gravitee.common.http.HttpHeaders headers = new io.gravitee.common.http.HttpHeaders();
-                    proxyResponse.headers().forEach(entry -> headers.add(entry.getKey(), entry.getValue()));
+                    proxyResponse
+                        .headers()
+                        .forEach(entry -> {
+                            if (SharedCacheRules.isReplayable(entry.getKey())) {
+                                headers.add(entry.getKey(), entry.getValue());
+                            }
+                        });
 
                     long timeToLive = -1;
                     if (cachePolicyConfiguration.isUseResponseCacheHeaders()) {
                         timeToLive = resolveTimeToLive(proxyResponse);
                     }
-                    if (timeToLive == -1 || cachePolicyConfiguration.getTimeToLiveSeconds() < timeToLive) {
+                    // A cache resource may read a time to live of 0 as "never expires", and the backend's max-age=0 means already stale.
+                    if (timeToLive <= 0 || cachePolicyConfiguration.getTimeToLiveSeconds() < timeToLive) {
                         timeToLive = cachePolicyConfiguration.getTimeToLiveSeconds();
                     }
                     final int ttl = (int) timeToLive;
@@ -334,6 +344,11 @@ public class CachePolicyV3 {
 
         sb.append(executionContext.request().path().hashCode()).append(keySeparator);
         sb.append(buildParametersKeyComponent(executionContext.request())).append(keySeparator);
+        if (!cachePolicyConfiguration.isShareEntriesAcrossCredentials()) {
+            SharedCacheRules.credentialDigest(executionContext.request().headers()).ifPresent(digest ->
+                sb.append(digest).append(keySeparator)
+            );
+        }
 
         String key = cachePolicyConfiguration.getKey();
         if (key != null && !key.isEmpty()) {
@@ -373,7 +388,7 @@ public class CachePolicyV3 {
 
     public static long timeToLiveFromResponse(ProxyResponse response) {
         long timeToLive = -1;
-        CacheControl cacheControl = CacheControlUtil.parseCacheControl(response.headers().getFirst(HttpHeaderNames.CACHE_CONTROL));
+        CacheControl cacheControl = CacheControlUtil.parseCacheControl(response.headers().getAll(HttpHeaderNames.CACHE_CONTROL));
 
         if (cacheControl != null && cacheControl.getSMaxAge() != -1) {
             timeToLive = cacheControl.getSMaxAge();
@@ -417,6 +432,10 @@ public class CachePolicyV3 {
             return (method == HttpMethod.GET || method == HttpMethod.OPTIONS || method == HttpMethod.HEAD);
         }
         return cachePolicyConfiguration.getMethods().contains(method);
+    }
+
+    private boolean allowsStorage(ProxyResponse proxyResponse) {
+        return cachePolicyConfiguration.isOverrideBackendCacheDirectives() || SharedCacheRules.isStorable(proxyResponse.headers());
     }
 
     private boolean evaluate(final ExecutionContext context, final ProxyResponse proxyResponse, final String condition) {

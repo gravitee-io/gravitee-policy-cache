@@ -45,6 +45,10 @@ public class CachePolicyConfiguration implements PolicyConfiguration {
 
     private boolean allowRefreshAction = true;
 
+    private boolean overrideBackendCacheDirectives = false;
+
+    private boolean shareEntriesAcrossCredentials = false;
+
     public String getCacheName() {
         return cacheName;
     }
@@ -107,5 +111,21 @@ public class CachePolicyConfiguration implements PolicyConfiguration {
 
     public void setAllowRefreshAction(boolean allowRefreshAction) {
         this.allowRefreshAction = allowRefreshAction;
+    }
+
+    public boolean isOverrideBackendCacheDirectives() {
+        return overrideBackendCacheDirectives;
+    }
+
+    public void setOverrideBackendCacheDirectives(boolean overrideBackendCacheDirectives) {
+        this.overrideBackendCacheDirectives = overrideBackendCacheDirectives;
+    }
+
+    public boolean isShareEntriesAcrossCredentials() {
+        return shareEntriesAcrossCredentials;
+    }
+
+    public void setShareEntriesAcrossCredentials(boolean shareEntriesAcrossCredentials) {
+        this.shareEntriesAcrossCredentials = shareEntriesAcrossCredentials;
     }
 }

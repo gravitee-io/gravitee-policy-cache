@@ -64,6 +64,10 @@ public class DummyCacheResource extends CacheResource {
         return CacheFrame.decode(frame);
     }
 
+    public static int getFirstEntryTimeToLive() {
+        return ((CacheElement) ((Map) getDummyCacheInstance().getNativeCache()).values().iterator().next()).getTimeToLive();
+    }
+
     public static void replaceFirstEntryValueWith(Object value) {
         DummyCache dummy = (DummyCache) getDummyCacheInstance();
         Object firstKey = dummy.map.keySet().iterator().next();
