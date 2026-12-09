@@ -1,3 +1,10 @@
+## [3.0.2](https://github.com/gravitee-io/gravitee-policy-cache/compare/3.0.1...3.0.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **cache-policy:** follow shared cache rules from RFC 9111 ([0f39886](https://github.com/gravitee-io/gravitee-policy-cache/commit/0f398861271a559906b5c8561ff8408a26efa5f6))
+
 ## [3.0.1](https://github.com/gravitee-io/gravitee-policy-cache/compare/3.0.0...3.0.1) (2026-05-20)
 
 
