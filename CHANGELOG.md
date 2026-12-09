@@ -1,3 +1,10 @@
+## [4.0.2](https://github.com/gravitee-io/gravitee-policy-cache/compare/4.0.1...4.0.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **cache-policy:** follow shared cache rules from RFC 9111 ([6d2c691](https://github.com/gravitee-io/gravitee-policy-cache/commit/6d2c691310c328b5fee9119331fbcab12746fde9))
+
 ## [4.0.1](https://github.com/gravitee-io/gravitee-policy-cache/compare/4.0.0...4.0.1) (2026-10-06)
 
 
