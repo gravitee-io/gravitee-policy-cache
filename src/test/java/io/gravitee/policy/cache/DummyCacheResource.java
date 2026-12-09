@@ -70,6 +70,16 @@ public class DummyCacheResource extends CacheResource {
         return mapper.readValue(cacheElement.value().toString(), CacheResponse.class);
     }
 
+    public static int getFirstEntryTimeToLive() {
+        return ((CacheElement) ((Map) getDummyCacheInstance().getNativeCache()).values().iterator().next()).getTimeToLive();
+    }
+
+    public static void replaceFirstEntryWith(CacheResponse response) throws JsonProcessingException {
+        DummyCache dummy = (DummyCache) getDummyCacheInstance();
+        Object firstKey = dummy.map.keySet().iterator().next();
+        dummy.map.put(firstKey, new CacheElement(firstKey.toString(), mapper.writeValueAsString(response)));
+    }
+
     @Override
     public Cache getCache(GenericExecutionContext genericExecutionContext) {
         return getDummyCacheInstance();

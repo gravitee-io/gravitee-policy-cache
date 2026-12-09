@@ -37,6 +37,27 @@ NOTE: `allowRefreshAction` defaults to `true` for backward compatibility. It is 
 NOTE: If no cache resource is defined for the policy, or it is not well configured, the API will not be deployed. The resource name is specified in the
 policy configuration `cacheName`, as described below.
 
+=== What a cache entry holds and who receives it
+
+The policy acts as a shared cache, as defined by RFC 9111:
+
+* A response is not stored when the backend marks it `Cache-Control: private`, `no-store` or `no-cache`, when it has already
+  expired (`max-age=0`, `s-maxage=0`, or an `Expires` date in the past or that cannot be read), or when it carries `Vary: *`.
+  These directives apply whatever the value of `useResponseCacheHeaders`, which only sets the time to live. A publisher who
+  knowingly caches such responses, `Vary: *` included, can turn on `overrideBackendCacheDirectives`.
+* `Set-Cookie`, `Authentication-Info` and `WWW-Authenticate` headers are never stored, and never replayed from an entry stored
+  by an earlier version of the policy: the caller that fills the cache receives them, other callers do not. This holds even
+  with `overrideBackendCacheDirectives`.
+* When a request carries an `Authorization` or a `Cookie` header, a SHA-256 digest of their values is added to the cache key, so
+  callers with different credentials never share an entry. Requests without credentials keep the same key as before.
+  A publisher who caches answers that do not depend on the caller can turn on `shareEntriesAcrossCredentials`.
+* The digest only sees the headers the cache policy receives. A plan that removes the `Authorization` header before the flow
+  runs (for example a JWT or OAuth2 plan with `propagateAuthHeader` set to `false`) leaves nothing to digest, so callers of the
+  same application share entries again. Do not cache a route whose answer depends on such a credential.
+
+Within those limits, an entry is shared by every caller of the same application (`APPLICATION` scope) or of the same API
+(`API` scope) who sends the same path, query parameters and credentials.
+
 == Compatibility with APIM
 
 |===
@@ -60,8 +81,10 @@ You can configure the policy with the following options:
 |methods|X|Select which method you want to cache|array of strings|[GET, OPTIONS, HEAD]
 |responseCondition||Add an extra condition (with Expression Language) based on the response to activate cache. For example use `{#upstreamResponse.status == 200}` to only cache 200 responses status. By default, all 2xx are cached.|string|
 |useResponseCacheHeaders||Time to live based on 'Cache-Control' and / or 'Expires' headers from backend response|boolean|false
-|scope|X|Cached response can be set for a single consumer (application) or for all applications.<br><strong>WARNING:</strong> Please be aware that by using an \"API\" scope, data will be shared between all consumers !|API / APPLICATION|APPLICATION
+|scope|X|`APPLICATION` shares an entry between the callers of one application, `API` between the callers of every application. In both scopes, requests with different `Authorization` or `Cookie` headers get separate entries, unless `shareEntriesAcrossCredentials` is on.<br><strong>WARNING:</strong> with the `API` scope, a response cached for one application is served to every other application.|API / APPLICATION|APPLICATION
 |allowRefreshAction||When disabled, `REFRESH` requests from clients are silently ignored and treated as normal cache lookups. Disable to prevent unauthorized cache resets.|boolean|true
+|overrideBackendCacheDirectives||Store responses even when the backend marks them `private`, `no-store` or `no-cache`, as already expired, or with `Vary: *`. An entry the backend marked as already expired is kept for `timeToLiveSeconds`. `Set-Cookie`, `Authentication-Info` and `WWW-Authenticate` are still never stored.|boolean|false
+|shareEntriesAcrossCredentials||Let callers with different `Authorization` or `Cookie` headers share entries. Turn on only when the answer does not depend on the caller.|boolean|false
 
 |===
 
