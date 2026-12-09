@@ -33,6 +33,7 @@ import io.gravitee.policy.cache.mapper.CacheResponseMapper;
 import io.gravitee.policy.cache.resource.CacheElement;
 import io.gravitee.policy.cache.util.CacheControlUtil;
 import io.gravitee.policy.cache.util.ExpiresUtil;
+import io.gravitee.policy.cache.util.SharedCacheRules;
 import io.gravitee.resource.api.ResourceManager;
 import io.gravitee.resource.cache.api.Cache;
 import io.gravitee.resource.cache.api.CacheResource;
@@ -116,7 +117,11 @@ public class CacheInvoker implements Invoker {
                         if (cacheResponse.getHeaders() != null) {
                             cacheResponse
                                 .getHeaders()
-                                .forEach((key, values) -> values.forEach(value -> response.headers().add(key, value)));
+                                .forEach((key, values) -> {
+                                    if (SharedCacheRules.isReplayable(key)) {
+                                        values.forEach(value -> response.headers().add(key, value));
+                                    }
+                                });
                         }
                         Buffer content = hasBinaryContentType(cacheResponse.getHeaders())
                             ? Buffer.buffer(Base64.getDecoder().decode(cacheResponse.getContent().getBytes()))
@@ -137,20 +142,30 @@ public class CacheInvoker implements Invoker {
 
     private Completable storeInCacheEvaluation(ExecutionContext executionContext, String cacheId, Response response) {
         return Completable.defer(() -> {
-            if (evaluate(executionContext, response, cachePolicyConfiguration.getResponseCondition())) {
+            if (evaluate(executionContext, response, cachePolicyConfiguration.getResponseCondition()) && allowsStorage(response)) {
                 final var httpHeaders = new HttpHeaders();
-                response.headers().forEach(entry -> httpHeaders.add(entry.getKey(), entry.getValue()));
+                response
+                    .headers()
+                    .forEach(entry -> {
+                        if (SharedCacheRules.isReplayable(entry.getKey())) {
+                            httpHeaders.add(entry.getKey(), entry.getValue());
+                        }
+                    });
                 final var status = response.status();
                 return response.onBody(body -> body.doOnSuccess(buffer -> storeInCache(cacheId, httpHeaders, status, buffer)));
             } else {
                 log.debug(
-                    "Response for key {} not put in cache because of the status code {} or the condition",
+                    "Response for key {} not put in cache because of the status code {}, the condition or its cache directives",
                     cacheId,
                     response.status()
                 );
                 return response.onBody(body -> body);
             }
         });
+    }
+
+    private boolean allowsStorage(Response response) {
+        return cachePolicyConfiguration.isOverrideBackendCacheDirectives() || SharedCacheRules.isStorable(response.headers());
     }
 
     private boolean evaluate(final ExecutionContext context, final Response response, final String condition) {
@@ -227,6 +242,11 @@ public class CacheInvoker implements Invoker {
 
         sb.append(executionContext.request().path().hashCode()).append(keySeparator);
         sb.append(buildParametersKeyComponent(executionContext.request())).append(keySeparator);
+        if (!cachePolicyConfiguration.isShareEntriesAcrossCredentials()) {
+            SharedCacheRules.credentialDigest(executionContext.request().headers()).ifPresent(digest ->
+                sb.append(digest).append(keySeparator)
+            );
+        }
 
         String key = cachePolicyConfiguration.getKey();
         if (key != null && !key.isEmpty()) {
@@ -258,7 +278,8 @@ public class CacheInvoker implements Invoker {
             timeToLive = timeToLiveFromResponse(httpHeaders);
         }
 
-        if (timeToLive == -1 || cachePolicyConfiguration.getTimeToLiveSeconds() < timeToLive) {
+        // A cache resource may read a time to live of 0 as "never expires", and the backend's max-age=0 means already stale.
+        if (timeToLive <= 0 || cachePolicyConfiguration.getTimeToLiveSeconds() < timeToLive) {
             timeToLive = cachePolicyConfiguration.getTimeToLiveSeconds();
         }
 
@@ -267,10 +288,7 @@ public class CacheInvoker implements Invoker {
 
     public long timeToLiveFromResponse(HttpHeaders httpHeaders) {
         long timeToLive = -1;
-        String cacheControlHeader = Optional.ofNullable(httpHeaders.get(HttpHeaderNames.CACHE_CONTROL))
-            .map(list -> list.get(0))
-            .orElse(null);
-        CacheControl cacheControl = CacheControlUtil.parseCacheControl(cacheControlHeader);
+        CacheControl cacheControl = CacheControlUtil.parseCacheControl(httpHeaders.get(HttpHeaderNames.CACHE_CONTROL));
 
         if (cacheControl != null && cacheControl.getSMaxAge() != -1) {
             timeToLive = cacheControl.getSMaxAge();

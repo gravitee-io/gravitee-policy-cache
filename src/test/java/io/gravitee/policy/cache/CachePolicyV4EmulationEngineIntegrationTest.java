@@ -23,6 +23,8 @@ import io.gravitee.apim.gateway.tests.sdk.annotations.DeployApi;
 import io.gravitee.apim.gateway.tests.sdk.annotations.GatewayTest;
 import io.gravitee.apim.gateway.tests.sdk.policy.PolicyBuilder;
 import io.gravitee.apim.gateway.tests.sdk.resource.ResourceBuilder;
+import io.gravitee.common.http.HttpHeaders;
+import io.gravitee.gateway.api.buffer.Buffer;
 import io.gravitee.plugin.policy.PolicyPlugin;
 import io.gravitee.plugin.resource.ResourcePlugin;
 import io.gravitee.policy.cache.configuration.CachePolicyConfiguration;
@@ -30,9 +32,11 @@ import io.gravitee.policy.v3.cache.CachePolicyV3;
 import io.reactivex.rxjava3.plugins.RxJavaPlugins;
 import io.reactivex.rxjava3.schedulers.TestScheduler;
 import io.vertx.core.http.HttpMethod;
+import io.vertx.rxjava3.core.MultiMap;
 import io.vertx.rxjava3.core.http.HttpClient;
 import io.vertx.rxjava3.core.http.HttpClientRequest;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -41,7 +45,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 @GatewayTest
-@DeployApi({ "/io/gravitee/policy/cache/integration/cacheV3.json", "/io/gravitee/policy/cache/integration/cacheV3RefreshDisabled.json" })
+@DeployApi(
+    {
+        "/io/gravitee/policy/cache/integration/cacheV3.json",
+        "/io/gravitee/policy/cache/integration/cacheV3RefreshDisabled.json",
+        "/io/gravitee/policy/cache/integration/cacheV3Overrides.json",
+    }
+)
 public abstract class CachePolicyV4EmulationEngineIntegrationTest extends AbstractPolicyTest<CachePolicyV3, CachePolicyConfiguration> {
 
     public static final String RESPONSE_FROM_BACKEND_1 = "response from backend";
@@ -462,6 +472,165 @@ public abstract class CachePolicyV4EmulationEngineIntegrationTest extends Abstra
         CacheResponse firstEntry = DummyCacheResource.getFirstEntry();
         assertThat(firstEntry).isNotNull();
         assertThat(firstEntry.getContent()).hasToString(RESPONSE_FROM_BACKEND_1);
+    }
+
+    @Test
+    @DisplayName("Should not store a response the backend marked private, no-store or no-cache")
+    void should_not_store_a_response_marked_private_or_no_store(HttpClient client) {
+        for (String cacheControl : List.of("private", "no-store", "no-cache", "private, no-store")) {
+            DummyCacheResource.clearCache();
+            wiremock.resetAll();
+            wiremock.stubFor(get("/endpoint").willReturn(ok(RESPONSE_FROM_BACKEND_1).withHeader("Cache-Control", cacheControl)));
+
+            assertThat(call(client, Map.of()).body()).as(cacheControl).isEqualTo(RESPONSE_FROM_BACKEND_1);
+            wiremock.stubFor(get("/endpoint").willReturn(ok(RESPONSE_FROM_BACKEND_2).withHeader("Cache-Control", cacheControl)));
+            assertThat(call(client, Map.of()).body()).as(cacheControl).isEqualTo(RESPONSE_FROM_BACKEND_2);
+
+            wiremock.verify(2, getRequestedFor(urlPathEqualTo("/endpoint")));
+            DummyCacheResource.checkNumberOfCacheEntries(0);
+        }
+    }
+
+    @Test
+    @DisplayName("Should not store a response whose Expires date has already passed")
+    void should_not_store_a_response_that_is_already_stale(HttpClient client) {
+        wiremock.stubFor(get("/endpoint").willReturn(ok(RESPONSE_FROM_BACKEND_1).withHeader("Expires", "Thu, 01 Dec 1994 16:00:00 GMT")));
+
+        call(client, Map.of());
+        call(client, Map.of());
+
+        wiremock.verify(2, getRequestedFor(urlPathEqualTo("/endpoint")));
+        DummyCacheResource.checkNumberOfCacheEntries(0);
+    }
+
+    @Test
+    @DisplayName("Should serve a cached response without the Set-Cookie header of the caller that filled the cache")
+    void should_not_replay_set_cookie(HttpClient client) throws Exception {
+        wiremock.stubFor(get("/endpoint").willReturn(ok(RESPONSE_FROM_BACKEND_1).withHeader("Set-Cookie", "SESSION=alice")));
+
+        CallResult first = call(client, Map.of());
+        assertThat(first.headers().get("Set-Cookie")).isEqualTo("SESSION=alice");
+        DummyCacheResource.checkNumberOfCacheEntries(1);
+        assertThat(DummyCacheResource.getFirstEntry().getHeaders().containsKey("Set-Cookie")).isFalse();
+
+        CallResult second = call(client, Map.of());
+        assertThat(second.body()).isEqualTo(RESPONSE_FROM_BACKEND_1);
+        assertThat(second.headers().contains("Set-Cookie")).isFalse();
+        wiremock.verify(1, getRequestedFor(urlPathEqualTo("/endpoint")));
+    }
+
+    @Test
+    @DisplayName("Should not replay a Set-Cookie header held by an entry an earlier version of the policy stored")
+    void should_not_replay_set_cookie_stored_by_an_earlier_version(HttpClient client) throws Exception {
+        wiremock.stubFor(get("/endpoint").willReturn(ok(RESPONSE_FROM_BACKEND_1)));
+        call(client, Map.of());
+        DummyCacheResource.checkNumberOfCacheEntries(1);
+        HttpHeaders storedHeaders = new HttpHeaders();
+        storedHeaders.add("Set-Cookie", "SESSION=alice");
+        storedHeaders.add("X-Backend-Header", "kept");
+        CacheResponse storedResponse = new CacheResponse();
+        storedResponse.setStatus(200);
+        storedResponse.setHeaders(storedHeaders);
+        storedResponse.setContent(Buffer.buffer(RESPONSE_FROM_BACKEND_1));
+        DummyCacheResource.replaceFirstEntryWith(storedResponse);
+
+        CallResult replayed = call(client, Map.of());
+
+        assertThat(replayed.body()).isEqualTo(RESPONSE_FROM_BACKEND_1);
+        assertThat(replayed.headers().get("X-Backend-Header")).isEqualTo("kept");
+        assertThat(replayed.headers().contains("Set-Cookie")).isFalse();
+        wiremock.verify(1, getRequestedFor(urlPathEqualTo("/endpoint")));
+    }
+
+    @Test
+    @DisplayName("Should keep the entries of callers with different Authorization headers apart")
+    void should_not_share_entries_between_requests_with_different_authorization_headers(HttpClient client) {
+        wiremock.stubFor(get("/endpoint").withHeader("Authorization", equalTo("Bearer alice")).willReturn(ok("alice data")));
+        wiremock.stubFor(get("/endpoint").withHeader("Authorization", equalTo("Bearer bob")).willReturn(ok("bob data")));
+
+        assertThat(call(client, Map.of("Authorization", "Bearer alice")).body()).isEqualTo("alice data");
+        DummyCacheResource.checkNumberOfCacheEntries(1);
+        assertThat(call(client, Map.of("Authorization", "Bearer bob")).body()).isEqualTo("bob data");
+        DummyCacheResource.checkNumberOfCacheEntries(2);
+        assertThat(call(client, Map.of("Authorization", "Bearer alice")).body()).isEqualTo("alice data");
+
+        wiremock.verify(1, getRequestedFor(urlPathEqualTo("/endpoint")).withHeader("Authorization", equalTo("Bearer alice")));
+        wiremock.verify(1, getRequestedFor(urlPathEqualTo("/endpoint")).withHeader("Authorization", equalTo("Bearer bob")));
+    }
+
+    @Test
+    @DisplayName("Should not serve the cached answer of an authenticated caller to a caller the backend refuses")
+    void should_not_replay_authenticated_response_to_a_different_caller(HttpClient client) {
+        wiremock.stubFor(get("/endpoint").withHeader("Cookie", equalTo("SESSION=alice")).willReturn(ok("alice data")));
+        wiremock.stubFor(get("/endpoint").withHeader("Cookie", absent()).willReturn(unauthorized()));
+
+        assertThat(call(client, Map.of("Cookie", "SESSION=alice")).body()).isEqualTo("alice data");
+        DummyCacheResource.checkNumberOfCacheEntries(1);
+
+        assertThat(call(client, Map.of()).status()).isEqualTo(401);
+        wiremock.verify(2, getRequestedFor(urlPathEqualTo("/endpoint")));
+    }
+
+    @Test
+    @DisplayName("Should store a response marked no-store when the publisher overrides the backend's cache directives")
+    void should_store_a_response_marked_no_store_when_the_publisher_overrides_backend_directives(HttpClient client) {
+        wiremock.stubFor(
+            get("/endpoint").willReturn(
+                ok(RESPONSE_FROM_BACKEND_1)
+                    .withHeader("Cache-Control", "no-cache, no-store, max-age=0")
+                    .withHeader("Set-Cookie", "SESSION=alice")
+            )
+        );
+
+        call(client, "/test-overrides", Map.of());
+        DummyCacheResource.checkNumberOfCacheEntries(1);
+        CallResult second = call(client, "/test-overrides", Map.of());
+
+        assertThat(second.body()).isEqualTo(RESPONSE_FROM_BACKEND_1);
+        assertThat(second.headers().contains("Set-Cookie")).isFalse();
+        wiremock.verify(1, getRequestedFor(urlPathEqualTo("/endpoint")));
+    }
+
+    @Test
+    @DisplayName("Should keep an overridden max-age=0 response for the configured time to live, not for a time to live of 0")
+    void should_use_the_configured_time_to_live_when_the_backend_sends_max_age_zero(HttpClient client) {
+        wiremock.stubFor(
+            get("/endpoint").willReturn(ok(RESPONSE_FROM_BACKEND_1).withHeader("Cache-Control", "no-cache, no-store, max-age=0"))
+        );
+
+        call(client, "/test-overrides", Map.of());
+
+        DummyCacheResource.checkNumberOfCacheEntries(1);
+        assertThat(DummyCacheResource.getFirstEntryTimeToLive()).isEqualTo(600);
+    }
+
+    @Test
+    @DisplayName("Should share entries between callers with different credentials when the publisher allows it")
+    void should_share_entries_across_credentials_when_the_publisher_allows_it(HttpClient client) {
+        wiremock.stubFor(get("/endpoint").willReturn(ok(RESPONSE_FROM_BACKEND_1)));
+
+        call(client, "/test-overrides", Map.of("Authorization", "Bearer alice"));
+        DummyCacheResource.checkNumberOfCacheEntries(1);
+
+        assertThat(call(client, "/test-overrides", Map.of("Authorization", "Bearer bob")).body()).isEqualTo(RESPONSE_FROM_BACKEND_1);
+        wiremock.verify(1, getRequestedFor(urlPathEqualTo("/endpoint")));
+    }
+
+    private record CallResult(int status, MultiMap headers, String body) {}
+
+    private CallResult call(HttpClient client, Map<String, String> requestHeaders) {
+        return call(client, "/test", requestHeaders);
+    }
+
+    private CallResult call(HttpClient client, String path, Map<String, String> requestHeaders) {
+        return client
+            .rxRequest(HttpMethod.GET, path)
+            .flatMap(request -> {
+                requestHeaders.forEach(request::putHeader);
+                return request.rxSend();
+            })
+            .flatMap(response -> response.rxBody().map(body -> new CallResult(response.statusCode(), response.headers(), body.toString())))
+            .blockingGet();
     }
 
     private void performFirstCall(HttpClient client) throws InterruptedException {

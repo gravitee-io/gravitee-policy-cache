@@ -71,7 +71,7 @@
             "gioConfig": {
                 "banner": {
                     "title": "Scope",
-                    "text": "Cached response can be set for a single consumer (application) or for all consumers.<br><strong>WARNING:</strong> Please be aware that by using an \"API\" scope, data will be shared between all consumers!"
+                    "text": "<strong>APPLICATION</strong> shares an entry between the callers of one application, <strong>API</strong> between the callers of every application. In both scopes, requests with different Authorization or Cookie headers get separate entries, unless 'Share entries across credentials' is on.<br><strong>WARNING:</strong> with the \"API\" scope, a response cached for one application is served to every other application."
                 }
             }
         },
@@ -80,6 +80,18 @@
             "description": "Allow clients to force a cache refresh via 'X-Gravitee-Cache: REFRESH' or '?cache=REFRESH'. Disable for public APIs to prevent unauthorized cache resets.",
             "type": "boolean",
             "default": true
+        },
+        "overrideBackendCacheDirectives": {
+            "title": "Override backend cache directives",
+            "description": "Store responses even when the backend marks them private, no-store or no-cache, as already expired, or with Vary: *. An entry the backend marked as already expired is kept for the configured time to live. Set-Cookie, Authentication-Info and WWW-Authenticate are still never stored.",
+            "type": "boolean",
+            "default": false
+        },
+        "shareEntriesAcrossCredentials": {
+            "title": "Share entries across credentials",
+            "description": "Let callers with different Authorization or Cookie headers share entries. Turn on only when the answer does not depend on the caller.",
+            "type": "boolean",
+            "default": false
         }
     },
     "required": ["cacheName", "timeToLiveSeconds"]

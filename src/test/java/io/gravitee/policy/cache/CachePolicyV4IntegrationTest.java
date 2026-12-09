@@ -29,6 +29,7 @@ import java.util.Map;
         "/io/gravitee/policy/cache/integration/cacheV4.json",
         "/io/gravitee/policy/cache/integration/cacheV4NoResponseCondition.json",
         "/io/gravitee/policy/cache/integration/cacheV4RefreshDisabled.json",
+        "/io/gravitee/policy/cache/integration/cacheV4Overrides.json",
     }
 )
 public class CachePolicyV4IntegrationTest extends CachePolicyV4EmulationEngineIntegrationTest {
